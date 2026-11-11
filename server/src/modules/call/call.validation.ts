@@ -8,7 +8,6 @@ export const initiateCallEventSchema = z.object({
 export const acceptCallEventSchema = z.object({
   callId: z.string(),
   conversationId: z.uuid(),
-  callMediaType: z.enum(["video", "audio", "meet"]),
   rejoin: z.boolean().optional().default(false),
 });
 

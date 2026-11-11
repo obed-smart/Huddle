@@ -169,6 +169,8 @@ export function callEvent(io: Server, socket: Socket) {
         participantIds,
       } = await callService.validateCallParticipant(conversationId, userId);
 
+      logger.debug({ participantIds }, "Participant list");
+
       const { sessionId: rtcSessionId } = await cfRtc.newSession();
       const iceServers = await getTurnCredentials();
 
@@ -233,7 +235,7 @@ export function callEvent(io: Server, socket: Socket) {
 
   socket.on(
     "call:accept",
-    catchSocketAsync(async (data: IacceptCallEventSchema, callback) => {
+    catchSocketAsync(async (data, callback) => {
       const { callId, conversationId, rejoin } = validateSocketData(
         acceptCallEventSchema,
         data,
