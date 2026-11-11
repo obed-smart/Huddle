@@ -14,6 +14,7 @@ import { ApiResponse } from "./shared/utils/apiResponse";
 import GlobalErrorHandler from "./middlewares/globalErrors.middleware";
 import routes from "./routers/index";
 import { globalRateLimiter } from "./middlewares/rate.limiter";
+import redisClient from "./config/redis/redis.config";
 
 const app = express();
 const isDev = process.env.NODE_ENV !== "production";
@@ -61,8 +62,8 @@ app.use(cookieParser());
 
 const allowedOrigins = [
   process.env.FRONTEND_URL,
-  "http://localhost:3000",
-  "http://10.111.58.217:3000",
+  "http://localhost:8000",
+  "https://some-maternity-vids-tribe.trycloudflare.com",
   "https://oauth.pstmn.io",
 ];
 
@@ -113,13 +114,14 @@ app.get("/api", (req, res) => {
 //   res.render("login");
 // });
 
-app.get("/health", async (req: Request, res: Response) => {
+app.get("/api/health", async (req: Request, res: Response) => {
   const healthStatus = {
     status: "UP",
     timestamp: new Date().toISOString(),
     uptime: process.uptime(),
     services: {
       database: "UNKNOWN",
+      redis: "UNKNOWN",
     },
   };
 
@@ -127,12 +129,16 @@ app.get("/health", async (req: Request, res: Response) => {
     await testDatabaseConnection();
     healthStatus.services.database = "UP";
 
+    await redisClient.ping();
+    healthStatus.services.redis = "UP";
+
     return res.status(200).json(ApiResponse.success(healthStatus));
   } catch (error) {
     logger.error(`Healthcheck failed: ${error}`);
 
     healthStatus.status = "DOWN";
     healthStatus.services.database = "DOWN";
+    healthStatus.services.redis = "DOWN";
 
     return res.status(503).json(ApiResponse.success(healthStatus));
   }

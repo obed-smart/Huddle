@@ -6,6 +6,7 @@ import {
   callIceSchema,
   callSdpSchema,
   connectCallSchema,
+  connectionStateSchema,
   IacceptCallEventSchema,
   initiateCallEventSchema,
   inviteCallSchema,
@@ -721,4 +722,34 @@ export function callEvent(io: Server, socket: Socket) {
       callback?.({ success: true, data: roster });
     }),
   );
+
+  // socket.on(
+  //   "call:connection:status",
+  //   catchSocketAsync(async (data, callback) => {
+  //     const { callId, conversationId, state } = validateSocketData(connectionStateSchema, data);
+  //     const userId = socket.data.user.id;
+
+  //     const call = await callRegistry.getCall(callId);
+  //     if (!call) return callback?.({ success: false, reason: "call_ended" });
+
+  //     assertSameConversation(call, conversationId);
+  //     await assertAuthorizedParticipant(
+  //       callId,
+  //       userId,
+  //       "You are not authorized to be in this call",
+  //     );
+
+      
+
+  //       await callRegistry.updateParticipant(callId, userId, {
+  //       status: state,
+  //     });
+
+
+  //     socket.to(callRoom(callId)).emit("call:new:connection", "");
+  //     callback?.({ success: true });
+  //   }),
+  // );
+
+
 }

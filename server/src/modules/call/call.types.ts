@@ -10,15 +10,13 @@ export const MEDIA_KIND: Record<TrackKind, "audio" | "video"> = {
   screen: "video",
 };
 
-export type State =
-  | "initiating"
+export type CallState =
   | "ringing"
-  | "accepted"
   | "connecting"
   | "connected"
-  | "rejected"
-  | "left"
-  | "joined";
+  | "reconnecting"
+  | "failed"
+  | "ended";
 
 export type PublishedTrack = {
   trackName: string;
@@ -30,7 +28,7 @@ export type PublishedTrack = {
 export type ParticipantState = {
   rtcSessionId: string;
   sessionId: string;
-  status: State;
+  status: CallState;
   audioOn: boolean;
   videoOn: boolean;
   joinedAt: number;
@@ -47,7 +45,10 @@ export type ParticipantInput = Omit<ParticipantState, "tracks"> & {
 export type ParticipantPatch = Partial<Omit<ParticipantState, "tracks">>;
 
 // used whe subscribing
-export type ParticipantView = Omit<ParticipantState, "sessionId" | "rtcSessionId"> & {
+export type ParticipantView = Omit<
+  ParticipantState,
+  "sessionId" | "rtcSessionId"
+> & {
   userId: string;
 };
 
