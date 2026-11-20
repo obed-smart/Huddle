@@ -16,17 +16,18 @@ export type CallState =
   | "connected"
   | "reconnecting"
   | "failed"
-  | "ended";
+  | "ended"
+  | "accepted";
 
 export type PublishedTrack = {
   trackName: string;
-  kind: "audio" | "video";
+  kind: TrackKind;
   mid?: string;
   publishedAt: number;
 };
 
 export type ParticipantState = {
-  rtcSessionId: string;
+  rtcSessionId: string | undefined;
   sessionId: string;
   status: CallState;
   audioOn: boolean;
@@ -167,3 +168,9 @@ export interface CallStore {
   callIdForSession(sessionId: string): Promise<string | undefined>;
   getActiveCallsForUser(userId: string): Promise<ActiveCallSummary[]>;
 }
+
+export type RetryOptions = {
+  attempts?: number;
+  baseDelayMs?: number;
+  timeoutMs?: number;
+};

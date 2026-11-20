@@ -1,5 +1,5 @@
 import z from "zod";
-import {CallState} from "./call.types"
+import { CallState } from "./call.types";
 
 export const initiateCallEventSchema = z.object({
   conversationId: z.uuid(),
@@ -69,7 +69,6 @@ export const trackKindSchema = z.enum(["mic", "cam", "screen"]);
 
 const sdpSchema = z.string().min(1).max(65_536);
 
-
 export const publishSchema = z.object({
   callId: z.string().min(1),
   description: z.object({
@@ -97,15 +96,13 @@ export const subscribeSchema = z.object({
     .array(
       z.object({
         userId: z.string().min(1),
-        
+
         kinds: z.array(trackKindSchema).min(1).max(3),
       }),
     )
     .min(1)
     .max(50),
 });
-
-
 
 export const renegotiateSchema = z.object({
   callId: z.string().min(1),
@@ -115,12 +112,12 @@ export const renegotiateSchema = z.object({
   }),
 });
 
-export const mediaStateSchema = subscribeSchema
+export const closeTracksschema = subscribeSchema;
+
+export const mediaStateSchema = subscribeSchema;
 // export const connectionStateSchema = rejectCallEventSchema.extend({
 //   state: CallState
 // })
-
-
 
 export const connectCallSchema = rejectCallEventSchema;
 export const rejoinSchema = rejectCallEventSchema;

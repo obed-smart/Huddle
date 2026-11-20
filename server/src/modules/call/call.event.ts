@@ -5,8 +5,8 @@ import {
   acceptCallEventSchema,
   callIceSchema,
   callSdpSchema,
+  closeTracksschema,
   connectCallSchema,
-  connectionStateSchema,
   IacceptCallEventSchema,
   initiateCallEventSchema,
   inviteCallSchema,
@@ -23,8 +23,13 @@ import { authService } from "../auth/auth.modules";
 import { cfRtc } from "../../config/cloudflare/cloudflare.rtc.client";
 import { getTurnCredentials } from "../../config/cloudflare/cloudflare.turns";
 import { Call, MEDIA_KIND, TrackKind } from "./call.types";
-import { TrackRequest } from "../../config/cloudflare/cloudflare.rtc.types";
+import {
+  AddTracksBody,
+  AddTracksResponse,
+  TrackRequest,
+} from "../../config/cloudflare/cloudflare.rtc.types";
 import { randomUUID } from "node:crypto";
+import { withRetry } from "./call.utils";
 
 type Ack = ((res: Record<string, unknown>) => void) | undefined;
 
@@ -172,8 +177,12 @@ export function callEvent(io: Server, socket: Socket) {
 
       logger.debug({ participantIds }, "Participant list");
 
-      const { sessionId: rtcSessionId } = await cfRtc.newSession();
-      const iceServers = await getTurnCredentials();
+      const [{ sessionId: rtcSessionId }, iceServers] = await Promise.all([
+        withRetry("cfRtc.newSession", () => cfRtc.newSession()),
+        withRetry("getTurnCredentials", () => getTurnCredentials()),
+      ]);
+
+      logger.debug({ rtcSessionId }, "INIT CONFIG");
 
       logger.debug({ iceServers, rtcSessionId }, "INIT CONFIG");
 
@@ -277,8 +286,10 @@ export function callEvent(io: Server, socket: Socket) {
         throw new AppError("You are not authorized to accept this call", 403);
       }
 
-      const { sessionId: rtcSessionId } = await cfRtc.newSession();
-      const iceServers = await getTurnCredentials();
+      const [{ sessionId: rtcSessionId }, iceServers] = await Promise.all([
+        withRetry("cfRtc.newSession", () => cfRtc.newSession()),
+        withRetry("getTurnCredentials", () => getTurnCredentials()),
+      ]);
 
       if (rejoin) {
         // new browser connection = new Cloudflare session
@@ -339,36 +350,70 @@ export function callEvent(io: Server, socket: Socket) {
         publishSchema,
         data,
       );
+
+      logger.debug("New Call Publish");
       const { id: userId, sid } = socket.data.user;
 
-      if ((await callRegistry.callIdForSession(sid)) !== callId) {
-        throw new AppError("You are not in this call", 403);
-      }
+      // if ((await callRegistry.callIdForSession(sid)) !== callId) {
+      //   logger.debug({ sid }, "New user publish");
+      //   throw new AppError("You are not in this call", 403);
+      // }
 
       const call = await callRegistry.getCall(callId);
       const me = call?.participants.get(userId);
 
       if (!call || !me) throw new AppError("You are not in this call", 403);
-      if (!me.rtcSessionId) {
-        throw new AppError("Your media session is not ready yet", 400);
-      }
 
-      // one track per slot: unpublish the old one before publishing a new one
       for (const t of tracks) {
         if (me.tracks[t.kind]) {
           throw new AppError(`You are already publishing ${t.kind}`, 409);
         }
       }
 
-      // TODO: run this through a per-rtcSessionId queue
-      const res = await cfRtc.addTracks(me.rtcSessionId, {
+      const body: AddTracksBody = {
         sessionDescription: description,
         tracks: tracks.map((t) => ({
           location: "local",
           mid: t.mid,
-          trackName: t.kind, // "mic" | "cam" | "screen"
+          trackName: t.kind,
         })),
-      });
+      };
+
+      // create the Cloudflare session only now, right before it is used
+      let rtcSessionId = me.rtcSessionId;
+      if (!rtcSessionId) {
+        rtcSessionId = (await cfRtc.newSession()).sessionId;
+        await callRegistry.updateParticipant(callId, userId, { rtcSessionId });
+      }
+
+      // TODO: run this through a per-rtcSessionId queue
+      let res: AddTracksResponse;
+      try {
+        res = await cfRtc.addTracks(rtcSessionId, body);
+      } catch (err) {
+        const expired = err instanceof AppError && err.statusCode === 410;
+        if (!expired) throw err;
+
+        // nothing published yet: the browser never got an answer from the dead
+        // session, so make ONE new session and send the SAME offer again
+        const neverConnected = Object.keys(me.tracks).length === 0;
+
+        if (neverConnected) {
+          rtcSessionId = (await cfRtc.newSession()).sessionId;
+          await callRegistry.updateParticipant(callId, userId, {
+            rtcSessionId,
+          });
+          res = await cfRtc.addTracks(rtcSessionId, body);
+        } else {
+          // the browser was already connected to the dead session
+
+          // it must build a new RTCPeerConnection and publish again
+          await callRegistry.updateParticipant(callId, userId, {
+            rtcSessionId: undefined,
+          });
+          return callback?.({ success: false, reason: "session_expired" });
+        }
+      }
 
       if (res.errorCode) {
         throw new AppError(res.errorDescription ?? "Publish failed", 502);
@@ -390,7 +435,7 @@ export function callEvent(io: Server, socket: Socket) {
 
         await callRegistry.setTrack(callId, userId, t.kind, {
           trackName: t.kind,
-          kind: MEDIA_KIND[t.kind],
+          kind: t.kind,
           mid: t.mid,
           publishedAt: Date.now(),
         });
@@ -398,6 +443,7 @@ export function callEvent(io: Server, socket: Socket) {
         published.push({ kind: t.kind });
       }
 
+      // everyone else's tracks, so the client knows what to pull
       const existing = (await callRegistry.getParticipants(callId))
         .filter((p) => p.userId !== userId)
         .map((p) => ({
@@ -423,6 +469,114 @@ export function callEvent(io: Server, socket: Socket) {
       });
     }),
   );
+
+  // socket.on(
+  //   "call:subscribe",
+  //   catchSocketAsync(async (data, callback) => {
+  //     const { callId, targets } = validateSocketData(subscribeSchema, data);
+  //     const { id: userId, sid } = socket.data.user;
+
+  //     if ((await callRegistry.callIdForSession(sid)) !== callId) {
+  //       throw new AppError("You are not in this call", 403);
+  //     }
+
+  //     const call = await callRegistry.getCall(callId);
+  //     const me = call?.participants.get(userId);
+
+  //     if (!call || !me) throw new AppError("You are not in this call", 403);
+  //     if (!me.rtcSessionId) {
+  //       throw new AppError("Your media session is not ready yet", 400);
+  //     }
+
+  //     // resolve what to pull from OUR state, never from client-supplied session ids
+  //     const wanted: {
+  //       userId: string;
+  //       kind: TrackKind;
+  //       rtcSessionId: string;
+  //       trackName: string;
+  //     }[] = [];
+
+  //     for (const target of targets) {
+  //       if (target.userId === userId) continue;
+
+  //       const peer = call.participants.get(target.userId);
+  //       if (!peer?.rtcSessionId) continue;
+
+  //       const kinds = target.kinds ?? (Object.keys(peer.tracks) as TrackKind[]);
+
+  //       for (const kind of kinds) {
+  //         const track = peer.tracks[kind];
+  //         if (!track) continue;
+
+  //         wanted.push({
+  //           userId: target.userId,
+  //           kind,
+  //           rtcSessionId: peer.rtcSessionId,
+  //           trackName: track.trackName,
+  //         });
+  //       }
+  //     }
+
+  //     if (wanted.length === 0) {
+  //       return callback?.({ success: true, subscribed: [], failed: [] });
+  //     }
+
+  //     // TODO: run this through a per-rtcSessionId queue. For subscribe the lock
+  //     // must stay held until the matching call:renegotiate finishes.
+  //     const res = await cfRtc.addTracks(me.rtcSessionId, {
+  //       tracks: wanted.map((w) => ({
+  //         location: "remote",
+  //         sessionId: w.rtcSessionId,
+  //         trackName: w.trackName,
+  //       })),
+  //     });
+
+  //     if (res.errorCode) {
+  //       throw new AppError(res.errorDescription ?? "Subscribe failed", 502);
+  //     }
+
+  //     const subscribed: { userId: string; kind: TrackKind; mid: string }[] = [];
+  //     const failed: { userId: string; kind: TrackKind; errorCode: string }[] =
+  //       [];
+
+  //     const results = res.tracks ?? [];
+
+  //     for (const [i, w] of wanted.entries()) {
+  //       const byId = results.find(
+  //         (r) => r.sessionId === w.rtcSessionId && r.trackName === w.trackName,
+  //       );
+
+  //       // fallback: same position in the request, and the name matches
+  //       const byOrder = results[i];
+  //       const result =
+  //         byId ??
+  //         (byOrder && !byOrder.sessionId && byOrder.trackName === w.trackName
+  //           ? byOrder
+  //           : undefined);
+
+  //       if (!result || result.errorCode || !result.mid) {
+  //         failed.push({
+  //           userId: w.userId,
+  //           kind: w.kind,
+  //           errorCode: result?.errorCode ?? "no_result",
+  //         });
+  //         continue;
+  //       }
+
+  //       subscribed.push({ userId: w.userId, kind: w.kind, mid: result.mid });
+  //     }
+
+  //     callback?.({
+  //       success: subscribed.length > 0,
+  //       // true: the client must apply `description` (an offer) and then
+  //       // reply with call:renegotiate carrying its answer
+  //       requiresRenegotiation: res.requiresImmediateRenegotiation ?? false,
+  //       description: res.sessionDescription,
+  //       subscribed,
+  //       failed,
+  //     });
+  //   }),
+  // );
 
   socket.on(
     "call:subscribe",
@@ -555,6 +709,60 @@ export function callEvent(io: Server, socket: Socket) {
       await cfRtc.renegotiate(me.rtcSessionId, description);
 
       callback?.({ success: true });
+    }),
+  );
+
+  socket.on(
+    "call:close",
+    catchSocketAsync(async (data, callback) => {
+      const { callId, targets } = validateSocketData(closeTracksschema, data);
+      const { id: userId, sid } = socket.data.user;
+
+      if ((await callRegistry.callIdForSession(sid)) !== callId) {
+        throw new AppError("You are not in this call", 403);
+      }
+
+      const call = await callRegistry.getCall(callId);
+      const me = call?.participants.get(userId);
+
+      if (!call || !me?.rtcSessionId) {
+        throw new AppError("You are not in this call", 403);
+      }
+
+      const trackMids = [];
+
+      let tracks: {
+        userId: string;
+        kind: TrackKind;
+      }[] = [];
+
+      for (const target of targets) {
+        if (target.userId === userId) continue;
+
+        const peer = call.participants.get(target.userId);
+        if (!peer?.rtcSessionId) continue;
+
+        const kinds = target.kinds ?? (Object.keys(peer.tracks) as TrackKind[]);
+
+        for (const kind of kinds) {
+          const track = peer.tracks[kind];
+          if (!track) continue;
+
+          trackMids.push(track.mid as string);
+          tracks.push({
+            userId,
+            kind: track.kind,
+          });
+        }
+      }
+
+      if (trackMids.length === 0) {
+        return callback?.({ success: true, tracks: [], failed: [] });
+      }
+
+      await cfRtc.closeTracks(me.rtcSessionId, trackMids);
+
+      callback?.({ success: true, targets: tracks });
     }),
   );
 
@@ -739,17 +947,12 @@ export function callEvent(io: Server, socket: Socket) {
   //       "You are not authorized to be in this call",
   //     );
 
-      
-
   //       await callRegistry.updateParticipant(callId, userId, {
   //       status: state,
   //     });
-
 
   //     socket.to(callRoom(callId)).emit("call:new:connection", "");
   //     callback?.({ success: true });
   //   }),
   // );
-
-
 }

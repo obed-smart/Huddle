@@ -15,7 +15,7 @@ import { ActiveCallSummary } from "./call.validation";
 
 export class InMemoryCallRegistry implements CallStore {
   private calls = new Map<string, Call>();
-  
+
   private callsByUserSession = new Map<string, string>();
 
   async createCall({
@@ -28,6 +28,7 @@ export class InMemoryCallRegistry implements CallStore {
     participant,
     startedAt,
   }: CreateCallInput): Promise<Call> {
+    logger.debug({ session: participant.sessionId }, "New link user sid");
     this.link(participant.sessionId, callId);
 
     const { userId, ...state } = participant;
@@ -120,8 +121,6 @@ export class InMemoryCallRegistry implements CallStore {
     return participant;
   }
 
- 
-
   async updateParticipant(
     callId: string,
     userId: string,
@@ -150,8 +149,6 @@ export class InMemoryCallRegistry implements CallStore {
     }));
   }
 
-
-
   async setTrack(
     callId: string,
     userId: string,
@@ -165,7 +162,6 @@ export class InMemoryCallRegistry implements CallStore {
     return true;
   }
 
-  
   async removeTrack(
     callId: string,
     userId: string,
@@ -178,8 +174,6 @@ export class InMemoryCallRegistry implements CallStore {
     delete participant.tracks[kind];
     return track;
   }
-
- 
 
   async callIdForSession(sessionId: string): Promise<string | undefined> {
     return this.callsByUserSession.get(sessionId);
@@ -203,15 +197,14 @@ export class InMemoryCallRegistry implements CallStore {
       }));
   }
 
-
- /* ---- INTERNALS -------- */
-
+  /* ---- INTERNALS -------- */
 
   private requireCall(callId: string): Call {
     const call = this.calls.get(callId);
     if (!call) throw new AppError("Call not found", 404);
     return call;
   }
+  
 
   private link(sessionId: string, callId: string) {
     if (this.callsByUserSession.has(sessionId)) {
@@ -227,4 +220,4 @@ export class InMemoryCallRegistry implements CallStore {
   }
 }
 
-export default InMemoryCallRegistry
+export default InMemoryCallRegistry;

@@ -34,6 +34,8 @@ async function cfg<T>(
         { status: res.status, path, method },
         "CF RTC request failed",
       );
+      if (res.status === 410) throw new AppError("Media session expired", 410);
+      
       throw new AppError("Calling service unavailable", 502);
     }
 

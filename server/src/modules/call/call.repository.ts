@@ -10,6 +10,7 @@ import { callOutCome, calltype } from "../../db/schema/type";
 import AppError from "../../shared/utils/apiError";
 import logger from "../../shared/utils/logger";
 import { callCursor } from "./call.types";
+import { fail } from "../../shared/utils/utits";
 
 class CallRepository {
   constructor(
@@ -68,14 +69,18 @@ class CallRepository {
       });
     } catch (error: any) {
       if (error?.code === "23505") {
-        throw new AppError(
+        fail(
+          error,
           "There is already an active call in this conversation room.",
-          400,
         );
+        // throw new AppError(
+        //   "There is already an active call in this conversation room.",
+        //   400,
+        // );
       }
 
       logger.error(error, "Failed initializing new call");
-      throw new AppError("Failed initializing new call", 500);
+      fail(error, "Failed initializing new call");
     }
   }
 
