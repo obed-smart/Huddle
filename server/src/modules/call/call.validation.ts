@@ -112,7 +112,10 @@ export const renegotiateSchema = z.object({
   }),
 });
 
-export const closeTracksschema = subscribeSchema;
+export const closeOwnTracksSchema = z.object({
+  callId: z.string().min(1),
+  kinds: z.array(trackKindSchema).min(1).max(3).optional(),
+});
 
 export const mediaStateSchema = subscribeSchema;
 // export const connectionStateSchema = rejectCallEventSchema.extend({

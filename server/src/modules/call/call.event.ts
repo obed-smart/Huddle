@@ -5,7 +5,7 @@ import {
   acceptCallEventSchema,
   callIceSchema,
   callSdpSchema,
-  closeTracksschema,
+  closeOwnTracksSchema,
   connectCallSchema,
   IacceptCallEventSchema,
   initiateCallEventSchema,
@@ -68,6 +68,7 @@ function assertSameConversation(call: Call, conversationId: string) {
   }
 }
 
+
 async function handleLeave(
   io: Server,
   socket: Socket,
@@ -81,53 +82,78 @@ async function handleLeave(
   if (!call) return callback?.({ success: true });
 
   assertSameConversation(call, conversationId);
+
   await assertAuthorizedParticipant(
     callId,
     userId,
     "You are not authorized to leave this call",
   );
 
-  // snapshot BEFORE removing anyone: people who were called but never joined
+  const me = call.participants.get(userId);
+  if (!me) return callback?.({ success: true });
+
+ 
   const joinedBefore = new Set(call.participants.keys());
+
   const neverJoined = [...call.authorizedUsers].filter(
     (id) => !joinedBefore.has(id),
   );
 
-  await callRegistry.removeParticipant(callId, userId);
+  const rtcSessionId = me.rtcSessionId;
 
-  // TODO: close this user's Cloudflare tracks (removeParticipant returns their state)
+  const mids = Object.values(me.tracks).flatMap((track) =>
+    track?.mid ? [track.mid] : [],
+  );
+
+  // Remove participant from the authoritative roster.
+  await callRegistry.removeParticipant(callId, userId);
 
   socket.leave(callRoom(callId));
 
+  // Best-effort Cloudflare media cleanup.
+  if (rtcSessionId && mids.length > 0) {
+    try {
+      await withRetry("closeTracks", () =>
+        cfRtc.closeTracks(rtcSessionId, mids),
+      );
+    } catch (err) {
+      logger.error(
+        { err, callId, userId, rtcSessionId, mids },
+        "Failed to close participant tracks",
+      );
+    }
+  }
+
   const remaining = await callRegistry.getParticipants(callId);
 
-  // enough people left: the call goes on
+  // The call continues with at least two participants.
   if (remaining.length >= 2) {
     io.to(callRoom(callId)).emit("call:new:participant:left", {
       callId,
       from: userId,
       participants: remaining,
     });
+
     return callback?.({ success: true });
   }
 
-  // 0 or 1 person left: the call is over
+  // Zero or one participant remains: terminate the call.
   await callService.callEndedWithCallUser(callId, neverJoined);
   await callRegistry.endCall(callId);
 
   const ended = { callId, reason: "ended" };
 
-  // the last person still in the call (if any)
   io.to(callRoom(callId)).emit("call:new:ended", ended);
   io.in(callRoom(callId)).socketsLeave(callRoom(callId));
 
-  // people whose phones are still ringing
+  // Notify participants who were invited but never joined.
   if (neverJoined.length > 0) {
     socket.to(neverJoined.map(userRoom)).emit("call:new:ended", ended);
   }
 
   callback?.({ success: true });
 }
+
 
 export function callEvent(io: Server, socket: Socket) {
   // Recovery after a disconnect/reconnect. Runs in the background so the
@@ -294,6 +320,15 @@ export function callEvent(io: Server, socket: Socket) {
       if (rejoin) {
         // new browser connection = new Cloudflare session
         // TODO: the old tracks belonged to the previous Cloudflare session, clear them here
+
+        const me = call?.participants.get(userId);
+
+        const tracks = me?.tracks ?? {};
+
+        for (const kind of Object.keys(tracks) as TrackKind[]) {
+          await callRegistry.removeTrack(callId, userId, kind);
+        }
+
         await callRegistry.updateParticipant(callId, userId, {
           rtcSessionId,
           status: "connecting",
@@ -332,12 +367,13 @@ export function callEvent(io: Server, socket: Socket) {
 
       socket.join(callRoom(callId));
 
-      const roster = await buildRoster(call);
+      // const roster = await buildRoster(call);
 
       socket
         .to(callRoom(callId))
         .emit("call:new:accept", { callId, from: userId });
-      socket.to(callRoom(callId)).emit("call:new:roster", roster);
+
+      // socket.to(callRoom(callId)).emit("call:new:roster", roster);
 
       callback?.({ success: true, callId, iceServers });
     }),
@@ -715,7 +751,7 @@ export function callEvent(io: Server, socket: Socket) {
   socket.on(
     "call:close",
     catchSocketAsync(async (data, callback) => {
-      const { callId, targets } = validateSocketData(closeTracksschema, data);
+      const { callId, kinds } = validateSocketData(closeOwnTracksSchema, data);
       const { id: userId, sid } = socket.data.user;
 
       if ((await callRegistry.callIdForSession(sid)) !== callId) {
@@ -729,40 +765,32 @@ export function callEvent(io: Server, socket: Socket) {
         throw new AppError("You are not in this call", 403);
       }
 
-      const trackMids = [];
+      const toClose = (kinds ?? (Object.keys(me.tracks) as TrackKind[])).filter(
+        (kind) => me.tracks[kind],
+      );
 
-      let tracks: {
-        userId: string;
-        kind: TrackKind;
-      }[] = [];
-
-      for (const target of targets) {
-        if (target.userId === userId) continue;
-
-        const peer = call.participants.get(target.userId);
-        if (!peer?.rtcSessionId) continue;
-
-        const kinds = target.kinds ?? (Object.keys(peer.tracks) as TrackKind[]);
-
-        for (const kind of kinds) {
-          const track = peer.tracks[kind];
-          if (!track) continue;
-
-          trackMids.push(track.mid as string);
-          tracks.push({
-            userId,
-            kind: track.kind,
-          });
-        }
+      if (toClose.length === 0) {
+        return callback?.({ success: true, closed: [] });
       }
 
-      if (trackMids.length === 0) {
-        return callback?.({ success: true, tracks: [], failed: [] });
+      const mids = toClose.map((kind) => me.tracks[kind]!.mid as string);
+
+      // 1. Close on Cloudflare first; if this throws, memory still matches reality
+
+      withRetry("closeTracks", () =>
+        cfRtc.closeTracks(me.rtcSessionId as string, mids),
+      );
+
+      for (const kind of toClose) {
+        await callRegistry.removeTrack(callId, userId, kind);
       }
 
-      await cfRtc.closeTracks(me.rtcSessionId, trackMids);
+      socket.to(callRoom(callId)).emit("call:new:close", {
+        userId,
+        kinds: toClose,
+      });
 
-      callback?.({ success: true, targets: tracks });
+      callback?.({ success: true, closed: toClose });
     }),
   );
 
@@ -893,12 +921,14 @@ export function callEvent(io: Server, socket: Socket) {
         await callRegistry.addInvitedUser(callId, to);
       }
 
+      const callName =
+        call.conversationType === "direct" ? user.displayName : call.name;
+
       socket.to(userRoom(to)).emit("call:incoming", {
         callId: call.callId,
         conversationId,
         callMediaType,
-        fromName:
-          call.conversationType === "group" ? call.name : user.displayName,
+        fromName: callName,
         avatarUrl: user.avatarUrl,
         fromId: userId,
       });
@@ -955,4 +985,6 @@ export function callEvent(io: Server, socket: Socket) {
   //     callback?.({ success: true });
   //   }),
   // );
+
+
 }

@@ -22,7 +22,7 @@ export type CallState =
 export type PublishedTrack = {
   trackName: string;
   kind: TrackKind;
-  mid?: string;
+  mid: string;
   publishedAt: number;
 };
 
