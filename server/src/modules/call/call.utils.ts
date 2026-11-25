@@ -46,28 +46,21 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export async function withRetry<T>(
   label: string,
-  fn: () => Promise<T>,
-  { attempts = 3, baseDelayMs = 200, timeoutMs = 3000 }: RetryOptions = {},
+  fn: (signal: AbortSignal) => Promise<T>,
+  { attempts = 3, baseDelayMs = 200, timeoutMs = 8000 }: RetryOptions = {},
 ): Promise<T> {
   let lastErr: unknown;
 
   for (let attempt = 1; attempt <= attempts; attempt++) {
     try {
-      return await Promise.race([
-        fn(),
-        new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error(`${label} timed out`)), timeoutMs),
-        ),
-      ]);
+      return await fn(AbortSignal.timeout(timeoutMs));
     } catch (err) {
       lastErr = err;
       if (attempt === attempts) break;
-
       const delay = baseDelayMs * 2 ** (attempt - 1) * (0.5 + Math.random());
       logger.warn({ err, attempt, label }, "External call failed, retrying");
       await sleep(delay);
     }
   }
-
   throw lastErr;
 }

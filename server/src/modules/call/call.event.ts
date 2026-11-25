@@ -68,7 +68,6 @@ function assertSameConversation(call: Call, conversationId: string) {
   }
 }
 
-
 async function handleLeave(
   io: Server,
   socket: Socket,
@@ -92,7 +91,6 @@ async function handleLeave(
   const me = call.participants.get(userId);
   if (!me) return callback?.({ success: true });
 
- 
   const joinedBefore = new Set(call.participants.keys());
 
   const neverJoined = [...call.authorizedUsers].filter(
@@ -153,7 +151,6 @@ async function handleLeave(
 
   callback?.({ success: true });
 }
-
 
 export function callEvent(io: Server, socket: Socket) {
   // Recovery after a disconnect/reconnect. Runs in the background so the
@@ -397,6 +394,8 @@ export function callEvent(io: Server, socket: Socket) {
 
       const call = await callRegistry.getCall(callId);
       const me = call?.participants.get(userId);
+
+      logger.debug({ me, call }, "new call");
 
       if (!call || !me) throw new AppError("You are not in this call", 403);
 
@@ -875,6 +874,9 @@ export function callEvent(io: Server, socket: Socket) {
           rejectCallEventSchema,
           data,
         );
+
+        logger.debug({ event }, "New event");
+
         await handleLeave(io, socket, callId, conversationId, callback);
       }),
     );
@@ -985,6 +987,4 @@ export function callEvent(io: Server, socket: Socket) {
   //     callback?.({ success: true });
   //   }),
   // );
-
-
 }
