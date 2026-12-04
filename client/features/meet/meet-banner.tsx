@@ -1,15 +1,24 @@
 "use client";
 
+import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { Video } from "lucide-react";
 
 import { useActiveMeets } from "@/stores/active-meets";
 
 /** A bar above the messages when a meeting is live in the open conversation and
-    you are not in it, so you can jump straight in, like a call-in-progress bar. */
+    you are not in it, so you can jump straight in, like a call-in-progress bar.
+    Refetches on open so a meeting started while you were elsewhere shows up even
+    before the backend sends a live start event. */
 export function MeetBanner({ conversationId }: { conversationId: string }) {
   const router = useRouter();
+  const load = useActiveMeets((s) => s.load);
   const meet = useActiveMeets((s) => s.items.find((m) => m.conversationId === conversationId && !m.scheduledFor));
+
+  useEffect(() => {
+    void load();
+  }, [conversationId, load]);
+
   if (!meet) return null;
 
   return (

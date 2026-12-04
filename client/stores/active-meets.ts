@@ -11,6 +11,11 @@ type ActiveMeetsState = {
   items: Meet[];
   status: Status;
   load: () => Promise<void>;
+  /** A meeting started (or came back): add or update it, so the Meet tab and the
+      in-chat banner appear live without a refetch. */
+  upsert: (meet: Meet) => void;
+  /** A meeting ended: drop it. */
+  remove: (meetId: string) => void;
   /** A meeting for this conversation, if one is live to join. */
   forConversation: (conversationId: string) => Meet | undefined;
 };
@@ -27,6 +32,9 @@ export const useActiveMeets = create<ActiveMeetsState>((set, get) => ({
       set({ status: "error" });
     }
   },
+  upsert: (meet) =>
+    set((s) => ({ items: [...s.items.filter((m) => m.meetId !== meet.meetId), meet] })),
+  remove: (meetId) => set((s) => ({ items: s.items.filter((m) => m.meetId !== meetId) })),
   forConversation: (conversationId) =>
     get().items.find((m) => m.conversationId === conversationId && !m.scheduledFor),
 }));
