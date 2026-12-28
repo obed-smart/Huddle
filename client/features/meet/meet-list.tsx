@@ -38,13 +38,13 @@ export function MeetList() {
         const live = !m.scheduledFor;
         return (
           <div key={m.meetId} className="flex items-center gap-3 rounded-xl px-2 py-2.5">
-            <span className="grid size-10 shrink-0 place-items-center rounded-full bg-primary/10 text-primary">
+            <span className={`grid size-10 shrink-0 place-items-center rounded-full ${live ? "bg-green-500/15 text-green-600 dark:text-green-400" : "bg-primary/10 text-primary"}`}>
               <Video className="size-5" />
             </span>
             <div className="min-w-0 flex-1">
               <p className="truncate text-sm font-medium">{name}</p>
               <p className="flex items-center gap-1.5 truncate text-xs text-muted-foreground">
-                {live ? <span className="size-1.5 shrink-0 rounded-full bg-red-500" /> : null}
+                {live ? <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-green-500" /> : null}
                 {when(m.scheduledFor)}
               </p>
             </div>
