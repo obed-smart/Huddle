@@ -12,12 +12,13 @@ import type { MeetTileModel } from "./meet-tile";
 /** The live meeting: the stage with everyone on it, the floating reactions, the
     control bar, and the people/chat panel (a column on desktop, a sheet on a
     phone). */
-export function MeetRoom({ onLeave }: { onLeave: () => void }) {
+export function MeetRoom({ onLeave, onEnd }: { onLeave: () => void; onEnd: () => void }) {
   const user = useSession((s) => s.user);
-  const { title, local, remotes, mic, cam, sharing, panel, pinnedId } = useMeet();
+  const { title, local, remotes, mic, cam, sharing, panel, pinnedId, ownerId } = useMeet();
   const setPinned = useMeet((s) => s.setPinned);
   const joinedAt = useMeet((s) => s.joinedAt);
   const duration = useCallDuration(joinedAt);
+  const isOwner = !!ownerId && ownerId === user?.id;
 
   const localTile: MeetTileModel = {
     id: "local",
@@ -48,7 +49,7 @@ export function MeetRoom({ onLeave }: { onLeave: () => void }) {
           <MeetStage tiles={tiles} pinnedId={pinnedId} sharing={sharing} onPin={setPinned} />
           <ReactionFloat />
           <div className="shrink-0 px-4 pb-5 pt-2" style={{ paddingBottom: "max(1.25rem, env(safe-area-inset-bottom))" }}>
-            <MeetControls onLeave={onLeave} />
+            <MeetControls onLeave={onLeave} onEnd={onEnd} isOwner={isOwner} />
           </div>
         </div>
 

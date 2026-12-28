@@ -28,10 +28,13 @@ type MeetState = {
   pinnedId: string | null;
   /** Epoch ms we joined the room, for the header timer. */
   joinedAt: number | null;
+  /** The user id that created the meeting, so only they see End meeting. */
+  ownerId: string | null;
   local: MediaStream | null;
   remotes: MeetParticipant[];
   reactions: MeetReaction[];
   setTitle: (title: string) => void;
+  setOwner: (ownerId: string | null) => void;
   join: () => void;
   setLocal: (stream: MediaStream | null) => void;
   setMic: (on: boolean) => void;
@@ -56,6 +59,7 @@ const base = {
   panel: "none" as Panel,
   pinnedId: null,
   joinedAt: null,
+  ownerId: null,
   local: null,
   remotes: [] as MeetParticipant[],
   reactions: [] as MeetReaction[],
@@ -64,6 +68,7 @@ const base = {
 export const useMeet = create<MeetState>((set) => ({
   ...base,
   setTitle: (title) => set({ title }),
+  setOwner: (ownerId) => set({ ownerId }),
   join: () => set({ phase: "joined", joinedAt: Date.now() }),
   setLocal: (local) => set({ local }),
   setMic: (mic) => set({ mic }),

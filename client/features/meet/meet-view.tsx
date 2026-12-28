@@ -41,15 +41,36 @@ export function MeetView({ meetId, conversationId = "", title }: { meetId: strin
     if (phase === "joined" && hasLocal) void meetSignaling.join(meetId, conversationId);
   }, [phase, hasLocal, meetId, conversationId]);
 
+  // The owner ended it for everyone: the backend broadcasts meet:new:ended, so
+  // every participant's room closes and returns to the dashboard.
+  useEffect(() => {
+    if (!socket) return;
+    const onEnded = (d: { meetId?: string }) => {
+      if (d?.meetId !== meetId) return;
+      meetSignaling.leave();
+      meetMedia.leave();
+      router.push("/dashboard");
+    };
+    socket.on("meet:new:ended", onEnded);
+    return () => {
+      socket.off("meet:new:ended", onEnded);
+    };
+  }, [socket, meetId, router]);
+
   function leave() {
     meetSignaling.leave();
+    meetMedia.leave();
+    router.push("/dashboard");
+  }
+  function endMeeting() {
+    meetSignaling.end();
     meetMedia.leave();
     router.push("/dashboard");
   }
 
   return (
     <div className="fixed inset-0 z-50 bg-[#0b0c11] text-white">
-      {phase === "lobby" ? <MeetLobby /> : <MeetRoom onLeave={leave} />}
+      {phase === "lobby" ? <MeetLobby /> : <MeetRoom onLeave={leave} onEnd={endMeeting} />}
     </div>
   );
 }
