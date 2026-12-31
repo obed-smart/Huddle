@@ -1,9 +1,13 @@
 import { ApiResponse } from "../../shared/utils/apiResponse";
 import catchAsync from "../../shared/utils/catchAsyncHandler";
+import InMemoryMeetRegistry from "./meet.registry";
 import MeetService from "./meet.services";
 
 class MeetController {
-  constructor(private readonly meetService: MeetService) {}
+  constructor(
+    private readonly meetService: MeetService,
+    private readonly meetRegistry: InMemoryMeetRegistry,
+  ) {}
 
   createMeet = catchAsync(async (req, res) => {
     const { conversationId, title, scheduledFor } = req.body;
@@ -20,9 +24,7 @@ class MeetController {
       scheduledFor,
     });
 
-    return res
-      .status(201)
-      .json(ApiResponse.success(meet));
+    return res.status(201).json(ApiResponse.success(meet));
   });
 
   getActiveMeetsForUsers = catchAsync(async (req, res) => {
@@ -32,7 +34,7 @@ class MeetController {
       return res.status(401).json({ message: "Unauthorized" });
     }
 
-    const meets = this.meetService.getActiveMeetsForUsers(userId);
+    const meets = this.meetRegistry.getActiveMeetsForUser(userId);
 
     return res.status(200).json(ApiResponse.success(meets));
   });

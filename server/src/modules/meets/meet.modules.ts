@@ -26,6 +26,6 @@ const meetService = new MeetService(
   meetRegistry,
 );
 
-const meetController = new MeetController(meetService);
+const meetController = new MeetController(meetService, meetRegistry);
 
 export { meetController, meetService, meetEvent , meetRegistry};

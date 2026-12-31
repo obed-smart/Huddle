@@ -180,7 +180,7 @@ export function meetEvent(io: Server, socket: Socket) {
         try {
           await meetService.joinMeet({ meetId, userId, sessionId: sid });
         } catch (err) {
-          await meetRegistry.removeParticipant(meetId, userId); // roll back
+          await meetRegistry.removeParticipant(meetId, userId);
           throw err;
         }
       }

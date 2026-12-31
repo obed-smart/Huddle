@@ -75,6 +75,7 @@ export class InMemoryMeetRegistry implements MeetStore {
   }
 
   /** Promotes an invited user to authorized. Returns false when nothing changed. */
+  
   async addAuthorizedUser(meetId: string, userId: string): Promise<boolean> {
     const meet = this.requireMeet(meetId);
 
