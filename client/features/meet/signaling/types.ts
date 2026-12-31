@@ -13,6 +13,8 @@ export type JoinAck = {
   success: boolean;
   iceServers?: RTCIceServer[];
   participants?: RosterParticipant[];
+  /** The user id that created the meeting (the only one who may end it). */
+  createdBy?: string;
 };
 
 export type PublishReq = { meetId: string; description: RtcDescription; tracks: { mid: string; kind: TrackKind }[] };
