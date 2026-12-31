@@ -70,6 +70,7 @@ class MeetSignaling {
       const ack = await this.request<JoinAck>(E.join, { meetId, conversationId });
       if (!ack?.success) return;
       this.iceServers = ack.iceServers ?? [];
+      useMeet.getState().setOwner(ack.createdBy ?? null);
       applyRoster(ack.participants ?? [], this.myId);
       await this.publish(local);
     } catch {
@@ -163,7 +164,7 @@ class MeetSignaling {
     for (const [mid, w] of this.midToPub) if (w.userId === who) this.midToPub.delete(mid);
     dropRemote(who);
   }
-  /** Swap the video sender's track (camera to screen and back) without renegotiating. */
+  /** Swap the video sender's track (camera to screen and back), no renegotiate. */
   replaceVideo(track: MediaStreamTrack | null) {
     void this.pc?.getSenders().find((s) => s.track?.kind === "video")?.replaceTrack(track);
   }
@@ -171,26 +172,25 @@ class MeetSignaling {
   react(emoji: string) {
     useMeet.getState().react(emoji, "You");
   }
-
+  /** The owner ends it for everyone; the backend replies with meet:new:ended. */
+  end() {
+    if (this.meetId) this.request(E.end, { meetId: this.meetId, conversationId: this.conversationId }).catch(() => {});
+    this.leave();
+  }
+  /** Leave the meeting; others stay unless end() ended it. */
   leave() {
     if (this.pc) this.request(E.leave, { meetId: this.meetId, conversationId: this.conversationId }).catch(() => {});
-    if (this.pc) {
-      this.pc.ontrack = null;
-      this.pc.onconnectionstatechange = null;
-      this.pc.close();
-    }
+    if (this.pc) { this.pc.ontrack = null; this.pc.onconnectionstatechange = null; this.pc.close(); }
     this.pc = null;
     this.audio.clear();
     clearRoster();
     this.midToPub.clear();
     this.pulled.clear();
     this.pending = [];
-    this.published = false;
-    this.reported = false;
+    this.published = this.reported = false;
     this.chain = Promise.resolve();
     this.myId = "";
   }
-
   private enqueue(op: () => Promise<void>) {
     this.chain = this.chain.then(op).catch(() => {});
   }

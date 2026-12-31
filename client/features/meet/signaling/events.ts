@@ -12,6 +12,9 @@ export const MEET_EVENTS = {
   close: "meet:close",
   connected: "meet:connected",
   leave: "meet:leave",
+  /** The owner ends the meeting for everyone; the backend replies with
+      meet:new:ended to all participants. */
+  end: "meet:end",
 
   // backend to client (listen)
   newJoin: "meet:new:join",
@@ -19,4 +22,5 @@ export const MEET_EVENTS = {
   newClose: "meet:new:close",
   newRoster: "meet:new:roster",
   newLeave: "meet:new:leave",
+  newEnded: "meet:new:ended",
 } as const;
