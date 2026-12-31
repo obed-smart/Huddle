@@ -7,10 +7,11 @@ import { useActiveMeets } from "@/stores/active-meets";
 import type { Meet } from "@/lib/api/meet";
 
 /** Keep the joinable-meets list fresh and live. GET /meet/active is the source
-    of truth, reloaded on every socket connect and reconnect. Between those, the
-    backend tells a conversation's members when a meeting starts (meet:active,
-    carrying the meet to join) and ends (meet:new:ended), so the Meet panel and
-    the in-chat bar appear and clear at once, not only after a reconnect. */
+    of truth, reloaded on every socket connect and reconnect (the catch-up for a
+    client that was offline). Between those, the backend emits meet:new to a
+    conversation's members when a meeting is created (carrying the meet to join)
+    and meet:new:ended when it ends, so the Meet panel and the in-chat bar appear
+    and clear at once rather than only after a reconnect. */
 export function useActiveMeetsSync() {
   const socket = useSocket();
   const load = useActiveMeets((s) => s.load);
@@ -18,7 +19,7 @@ export function useActiveMeetsSync() {
   useEffect(() => {
     if (!socket) return;
     const refresh = () => void load();
-    const onActive = (m: Meet) => {
+    const onNew = (m: Meet) => {
       if (m?.meetId && m?.conversationId) useActiveMeets.getState().upsert(m);
       else refresh();
     };
@@ -27,11 +28,11 @@ export function useActiveMeetsSync() {
 
     refresh();
     socket.on("connect", refresh);
-    socket.on("meet:active", onActive);
+    socket.on("meet:new", onNew);
     socket.on("meet:new:ended", onEnded);
     return () => {
       socket.off("connect", refresh);
-      socket.off("meet:active", onActive);
+      socket.off("meet:new", onNew);
       socket.off("meet:new:ended", onEnded);
     };
   }, [socket, load]);
