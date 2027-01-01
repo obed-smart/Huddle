@@ -1,11 +1,11 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { useRouter } from "next/navigation";
 import { Phone, Video, Users } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { callSession } from "@/features/call/call-session";
+import { useMeet } from "@/features/meet/meet-store";
 import { MeetCreateSheet } from "@/features/meet/meet-create-sheet";
 import type { Conversation } from "@/lib/api/types";
 
@@ -14,7 +14,6 @@ import type { Conversation } from "@/lib/api/types";
     by direct chats and groups alike. For a group the call peer is the group
     itself and the backend rings every member. */
 export function CallMenu({ conversation }: { conversation: Conversation }) {
-  const router = useRouter();
   const [open, setOpen] = useState(false);
   const [meetOpen, setMeetOpen] = useState(false);
 
@@ -25,9 +24,9 @@ export function CallMenu({ conversation }: { conversation: Conversation }) {
     setOpen(false);
     callSession.initiate({ conversationId: conversation.id, peer, media });
   }
-  function openRoom(meetId: string) {
+  function startInstant() {
     setMeetOpen(false);
-    router.push(`/meet/${meetId}?conversationId=${encodeURIComponent(conversation.id)}`);
+    useMeet.getState().open({ conversationId: conversation.id });
   }
 
   return (
@@ -47,7 +46,7 @@ export function CallMenu({ conversation }: { conversation: Conversation }) {
         </>
       ) : null}
 
-      <MeetCreateSheet conversationId={conversation.id} open={meetOpen} onClose={() => setMeetOpen(false)} onStarted={openRoom} />
+      <MeetCreateSheet conversationId={conversation.id} open={meetOpen} onClose={() => setMeetOpen(false)} onInstant={startInstant} />
     </div>
   );
 }

@@ -11,8 +11,9 @@ type Props = {
   conversationId: string;
   open: boolean;
   onClose: () => void;
-  /** An instant meeting was created: open its room. */
-  onStarted: (meetId: string) => void;
+  /** Start an instant meeting: open its lobby. It is created when you join, not
+      here, so closing the lobby without joining leaves nothing behind. */
+  onInstant: () => void;
 };
 
 function today() {
@@ -27,7 +28,7 @@ function nextHour() {
 /** Starting a meeting is a choice, not a dial: begin one instantly, or schedule
     it for later with a name and a time. Rises from the bottom on a phone and
     centers on desktop. */
-export function MeetCreateSheet({ conversationId, open, onClose, onStarted }: Props) {
+export function MeetCreateSheet({ conversationId, open, onClose, onInstant }: Props) {
   const [step, setStep] = useState<"entry" | "schedule">("entry");
   const [busy, setBusy] = useState(false);
   const [title, setTitle] = useState("");
@@ -41,17 +42,6 @@ export function MeetCreateSheet({ conversationId, open, onClose, onStarted }: Pr
     setDate(today());
     setTime(nextHour());
     setStep("schedule");
-  }
-
-  async function instant() {
-    setBusy(true);
-    try {
-      const { meetId } = await createMeet(conversationId);
-      onStarted(meetId);
-    } catch {
-      toast("Could not start the meeting.");
-      setBusy(false);
-    }
   }
 
   async function schedule() {
@@ -82,7 +72,7 @@ export function MeetCreateSheet({ conversationId, open, onClose, onStarted }: Pr
             <p className="text-sm font-semibold">New meeting</p>
           </header>
           <div className="p-2">
-            <Choice icon={<Zap className="size-5" />} title="Start an instant meeting" sub="Begin now, no title needed" onClick={instant} disabled={busy} />
+            <Choice icon={<Zap className="size-5" />} title="Start an instant meeting" sub="Begin now, no title needed" onClick={onInstant} />
             <Choice icon={<CalendarClock className="size-5" />} title="Schedule for later" sub="Pick a time and name it" onClick={openSchedule} />
           </div>
         </>

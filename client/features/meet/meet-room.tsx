@@ -1,5 +1,7 @@
 "use client";
 
+import { ChevronDown } from "lucide-react";
+
 import { useSession } from "@/stores/session";
 import { useCallDuration } from "@/features/call/use-call-duration";
 import { useMeet } from "./meet-store";
@@ -12,7 +14,7 @@ import type { MeetTileModel } from "./meet-tile";
 /** The live meeting: the stage with everyone on it, the floating reactions, the
     control bar, and the people/chat panel (a column on desktop, a sheet on a
     phone). */
-export function MeetRoom({ onLeave, onEnd }: { onLeave: () => void; onEnd: () => void }) {
+export function MeetRoom({ onLeave, onEnd, onMinimize }: { onLeave: () => void; onEnd: () => void; onMinimize: () => void }) {
   const user = useSession((s) => s.user);
   const { title, local, remotes, mic, cam, sharing, panel, pinnedId, ownerId } = useMeet();
   const setPinned = useMeet((s) => s.setPinned);
@@ -35,6 +37,9 @@ export function MeetRoom({ onLeave, onEnd }: { onLeave: () => void; onEnd: () =>
     <div className="flex size-full flex-col bg-[#0b0c11] text-white">
       <header className="flex items-center justify-between px-4 py-3">
         <div className="flex min-w-0 items-center gap-2">
+          <button type="button" onClick={onMinimize} aria-label="Minimize meeting" className="grid size-9 shrink-0 place-items-center rounded-full text-white/80 transition-transform hover:text-white active:scale-95">
+            <ChevronDown className="size-6" />
+          </button>
           <h1 className="truncate font-display text-base font-semibold">{title}</h1>
           <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-2.5 py-1 text-xs tabular-nums">
             <span className="size-1.5 rounded-full bg-red-500" />

@@ -17,6 +17,15 @@ export type MeetReaction = { id: string; emoji: string; by: string };
 type Panel = "none" | "people" | "chat";
 
 type MeetState = {
+  /** A meeting is open (the overlay is mounted). The meet runs as a global
+      overlay, not a route, so it survives navigating around the app. */
+  active: boolean;
+  /** Tucked into a floating pill so the rest of the app is usable; the media
+      keeps running. */
+  minimized: boolean;
+  /** The meeting id, null until an instant meeting is created on join. */
+  meetId: string | null;
+  conversationId: string;
   /** The lobby is the pre-join screen; joined is the live room. */
   phase: "lobby" | "joined";
   title: string;
@@ -33,6 +42,12 @@ type MeetState = {
   local: MediaStream | null;
   remotes: MeetParticipant[];
   reactions: MeetReaction[];
+  /** Open a meeting: join an existing one (meetId given) or start an instant one
+      (no meetId; it is created when the creator joins). */
+  open: (args: { conversationId: string; meetId?: string | null; title?: string }) => void;
+  setMeetId: (meetId: string) => void;
+  minimize: () => void;
+  restore: () => void;
   setTitle: (title: string) => void;
   setOwner: (ownerId: string | null) => void;
   join: () => void;
@@ -51,6 +66,10 @@ type MeetState = {
 };
 
 const base = {
+  active: false,
+  minimized: false,
+  meetId: null as string | null,
+  conversationId: "",
   phase: "lobby" as const,
   title: "Meeting",
   mic: true,
@@ -67,6 +86,11 @@ const base = {
 
 export const useMeet = create<MeetState>((set) => ({
   ...base,
+  open: ({ conversationId, meetId = null, title }) =>
+    set({ ...base, active: true, conversationId, meetId, title: title || "Meeting" }),
+  setMeetId: (meetId) => set({ meetId }),
+  minimize: () => set({ minimized: true }),
+  restore: () => set({ minimized: false }),
   setTitle: (title) => set({ title }),
   setOwner: (ownerId) => set({ ownerId }),
   join: () => set({ phase: "joined", joinedAt: Date.now() }),

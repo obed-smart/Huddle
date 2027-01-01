@@ -1,12 +1,12 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
 import { Phone, Video, Users } from "lucide-react";
 
 import { toast } from "@/lib/notify";
 import { InfoAction } from "@/features/group-info/info-action";
 import { callSession } from "@/features/call/call-session";
+import { useMeet } from "@/features/meet/meet-store";
 import { MeetCreateSheet } from "@/features/meet/meet-create-sheet";
 import type { CallPeer } from "@/features/call/call-types";
 
@@ -21,7 +21,6 @@ type Props = {
     real call when we know who to ring; meet opens the new-meeting sheet, where
     you start one instantly or schedule it. */
 export function CallActions({ conversationId, peer }: Props) {
-  const router = useRouter();
   const [meetOpen, setMeetOpen] = useState(false);
 
   const place = (media: "audio" | "video") =>
@@ -29,9 +28,9 @@ export function CallActions({ conversationId, peer }: Props) {
       ? callSession.initiate({ conversationId, peer, media })
       : toast("Calling is coming soon.");
 
-  function openRoom(meetId: string) {
+  function startInstant() {
     setMeetOpen(false);
-    router.push(`/meet/${meetId}?conversationId=${encodeURIComponent(conversationId)}`);
+    useMeet.getState().open({ conversationId });
   }
 
   return (
@@ -39,7 +38,7 @@ export function CallActions({ conversationId, peer }: Props) {
       <InfoAction icon={<Phone className="size-5" />} label="Voice" onClick={() => place("audio")} />
       <InfoAction icon={<Video className="size-5" />} label="Video" onClick={() => place("video")} />
       <InfoAction icon={<Users className="size-5" />} label="Meet" onClick={() => setMeetOpen(true)} />
-      <MeetCreateSheet conversationId={conversationId} open={meetOpen} onClose={() => setMeetOpen(false)} onStarted={openRoom} />
+      <MeetCreateSheet conversationId={conversationId} open={meetOpen} onClose={() => setMeetOpen(false)} onInstant={startInstant} />
     </div>
   );
 }
