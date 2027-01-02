@@ -17,10 +17,11 @@ function useWide() {
   return wide;
 }
 
-// The grid only shows on a narrow screen (a wide one leads with the spotlight),
-// so two columns is the most that stays legible on a phone.
+// The grid only shows on a narrow screen (a wide one leads with the spotlight).
+// Two people stack into one column so each tile is a proper landscape rectangle
+// rather than a thin full-height strip; three or more go two across.
 function cols(n: number) {
-  return n <= 1 ? 1 : 2;
+  return n <= 2 ? 1 : 2;
 }
 
 type Props = {
