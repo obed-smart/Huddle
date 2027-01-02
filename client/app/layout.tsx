@@ -6,6 +6,7 @@ import { Toaster } from "@/components/ui/sonner";
 import { SocketProvider } from "@/features/realtime/socket-provider";
 import { CallController } from "@/features/call/call-controller";
 import { CallRoot } from "@/features/call/call-root";
+import { MeetRoot } from "@/features/meet/meet-root";
 
 export const metadata: Metadata = {
   title: "Huddle — chat, call, and meet",
@@ -33,6 +34,7 @@ export default async function RootLayout({
           <SocketProvider>
             <CallController />
             {children}
+            <MeetRoot />
           </SocketProvider>
           <CallRoot />
           <Toaster />

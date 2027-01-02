@@ -1,26 +1,21 @@
 /** Every meet signaling event in one place. The backend owns these strings.
-    Meet is an SFU join flow, the same shape as the call and keyed by userId:
-    join returns ICE servers and the roster, then we publish our tracks and
-    subscribe to everyone else. Offer/answer/ice-candidate (the old mesh) are
-    gone. */
+    Meet is a mesh: each participant holds a direct peer connection to every
+    other, keyed by sessionId. The newcomer offers to everyone already in the
+    room; they answer. Join returns your sessionId and the roster. */
 export const MEET_EVENTS = {
   // client to backend (with ack)
   join: "meet:join",
-  publish: "meet:publish",
-  subscribe: "meet:subscribe",
-  renegotiate: "meet:renegotiate",
-  close: "meet:close",
-  connected: "meet:connected",
+  offer: "meet:offer",
+  answer: "meet:answer",
+  ice: "meet:ice-candidate",
   leave: "meet:leave",
-  /** The owner ends the meeting for everyone; the backend replies with
-      meet:new:ended to all participants. */
-  end: "meet:end",
 
   // backend to client (listen)
   newJoin: "meet:new:join",
-  newPublish: "meet:new:publish",
-  newClose: "meet:new:close",
-  newRoster: "meet:new:roster",
+  newOffer: "meet:new:offer",
+  newAnswer: "meet:new:answer",
+  newIce: "meet:new:ice-candidate",
   newLeave: "meet:new:leave",
+  /** Sent only once the backend grows an end handler; harmless until then. */
   newEnded: "meet:new:ended",
 } as const;

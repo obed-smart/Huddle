@@ -1,11 +1,11 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { useRouter } from "next/navigation";
 import { Video, Loader2 } from "lucide-react";
 
 import { useActiveMeets } from "@/stores/active-meets";
 import { useConversations } from "@/stores/conversations";
+import { useMeet } from "./meet-store";
 import type { Meet } from "@/lib/api/meet";
 
 function when(scheduledFor?: string | number | null) {
@@ -19,13 +19,12 @@ function when(scheduledFor?: string | number | null) {
 /** The Meet tab's list: meetings running or scheduled in your conversations
     that you can join. Join opens the room (via its lobby). */
 export function MeetList() {
-  const router = useRouter();
   const items = useActiveMeets((s) => s.items);
   const status = useActiveMeets((s) => s.status);
   const conversations = useConversations((s) => s.items);
 
   function join(m: Meet) {
-    router.push(`/meet/${m.meetId}?conversationId=${encodeURIComponent(m.conversationId)}`);
+    useMeet.getState().open({ conversationId: m.conversationId, meetId: m.meetId, title: m.title || undefined });
   }
 
   if (status === "loading" && !items.length) return <Hint><Loader2 className="mx-auto size-5 animate-spin" /></Hint>;

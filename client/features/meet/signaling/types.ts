@@ -1,52 +1,34 @@
-/** The meet signaling contract, mirrored from the backend. Meet is the same SFU
-    media plane as the call and keyed by userId, so the shared call types carry
-    straight over. The client only ever sees userId, kind, and mid. */
-import type { RosterParticipant, RtcDescription, TrackKind } from "@/features/call/signaling/types";
+/** The meet signaling contract, mirrored from the backend (meet.event.ts). Meet
+    is a mesh keyed by sessionId: every message carries the peer's sessionId in
+    `from`, and the join ack tells us our own. */
+import type { RtcDescription } from "@/features/call/signaling/types";
 
-export type { RosterParticipant };
+/** A participant as the backend stores it, keyed by sessionId. */
+export type MeetParticipantDto = {
+  state?: string;
+  userId: string;
+  name: string;
+  avatarUrl?: string | null;
+  sessionId: string;
+  joinedAt?: string | number | Date;
+};
 
 /* ---- client to backend (requests + acks) ---- */
 
 export type JoinReq = { conversationId: string; meetId: string };
-/** The join ack: ICE servers plus the roster, spread at the top level. */
+/** Join returns our own sessionId and the current roster (which includes us). */
 export type JoinAck = {
   success: boolean;
-  iceServers?: RTCIceServer[];
-  participants?: RosterParticipant[];
-  /** The user id that created the meeting (the only one who may end it). */
-  createdBy?: string;
+  data?: { sessionId: string; participants: MeetParticipantDto[] };
 };
 
-export type PublishReq = { meetId: string; description: RtcDescription; tracks: { mid: string; kind: TrackKind }[] };
-/** Who is already publishing when we join: subscribe to them at once. */
-export type ExistingPublisher = { userId: string; kinds: TrackKind[] };
-export type PublishAck = {
-  success: boolean;
-  description?: RtcDescription;
-  existing?: ExistingPublisher[];
-  /** The SFU session died; rebuild the peer connection and publish again. */
-  reason?: string;
-};
-
-export type SubscribeTarget = { userId: string; kinds?: TrackKind[] };
-export type SubscribeReq = { meetId: string; targets: SubscribeTarget[] };
-export type SubscribedTrack = { userId: string; kind: TrackKind; mid: string };
-export type SubscribeAck = {
-  success: boolean;
-  requiresRenegotiation: boolean;
-  description: RtcDescription | null;
-  subscribed: SubscribedTrack[];
-};
-
-export type RenegotiateReq = { meetId: string; description: RtcDescription };
-export type CloseReq = { meetId: string; kinds?: TrackKind[] };
-export type ConnectedReq = { meetId: string; conversationId: string };
+export type SdpReq = { meetId: string; conversationId: string; to: string; description: RtcDescription };
+export type IceReq = { meetId: string; conversationId: string; to: string; candidate: RTCIceCandidateInit };
 export type LeaveReq = { meetId: string; conversationId: string };
 
 /* ---- backend to client (listen payloads) ---- */
 
-export type NewJoinEvt = { meetId: string; participant?: RosterParticipant };
-export type NewPublishEvt = { meetId: string; userId: string; tracks: { kind: TrackKind }[] };
-export type NewCloseEvt = { meetId: string; userId: string; kinds: TrackKind[] };
-export type RosterEvt = { meetId: string; conversationId: string; participants: RosterParticipant[] };
-export type NewLeaveEvt = { meetId?: string; userId?: string; from?: string };
+export type NewJoinEvt = { meetId: string; conversationId: string; from: string; participant?: MeetParticipantDto };
+export type SdpEvt = { meetId: string; conversationId: string; from: string; description: RtcDescription };
+export type IceEvt = { meetId: string; conversationId: string; from: string; candidate: RTCIceCandidateInit };
+export type NewLeaveEvt = { meetId?: string; conversationId?: string; from?: string };

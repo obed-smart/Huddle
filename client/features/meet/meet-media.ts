@@ -3,8 +3,8 @@ import { useMeet } from "./meet-store";
 import { meetSignaling } from "./meet-signaling";
 
 /** The local media for a meet: camera and mic for the lobby preview and the
-    self tile, plus screen sharing. Signaling (publish/subscribe over the SFU)
-    plugs in on top of this later; this layer only owns our own devices. */
+    self tile, plus screen sharing. The mesh signaling sends this stream to each
+    peer on top of this layer; this layer only owns our own devices. */
 class MeetMedia {
   private stream: MediaStream | null = null;
   private camTrack: MediaStreamTrack | null = null;
@@ -71,9 +71,9 @@ class MeetMedia {
     useMeet.getState().setSharing(false);
   }
 
-  /** Put a track into the local stream as its only video, publish the new
-      stream object so the self tile re-renders, and hand it to the SFU sender so
-      everyone else sees the change too. */
+  /** Put a track into the local stream as its only video, swap the stream object
+      so the self tile re-renders, and replace it on every peer sender so everyone
+      else sees the change too. */
   private swapVideo(track: MediaStreamTrack) {
     if (!this.stream) this.stream = new MediaStream();
     this.stream.getVideoTracks().forEach((t) => this.stream?.removeTrack(t));

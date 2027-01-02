@@ -1,35 +1,32 @@
 import type { Socket } from "socket.io-client";
 
-import { useSession } from "@/stores/session";
-import { makeOffer, makeAnswer, trackKind } from "@/features/call/call-rtc";
+import { makeOffer, makeAnswer } from "@/features/call/call-rtc";
 import { RemoteAudio } from "@/features/call/call-audio";
 import { useMeet } from "./meet-store";
 import { applyRoster, putRemote, dropRemote, clearRoster } from "./meet-roster";
 import { MEET_EVENTS as E } from "./signaling/events";
-import type {
-  JoinAck, NewCloseEvt, NewJoinEvt, NewLeaveEvt, NewPublishEvt, PublishAck,
-  RosterEvt, SubscribeAck, SubscribeTarget,
-} from "./signaling/types";
+import type { JoinAck, SdpEvt, IceEvt, NewJoinEvt, NewLeaveEvt } from "./signaling/types";
 
 const ACK_TIMEOUT = 15000;
+/** The backend's mesh join returns no ICE servers, so fall back to public STUN.
+    (A relay/TURN is needed for peers on strict NATs; that is a backend add.) */
+const DEFAULT_ICE: RTCIceServer[] = [
+  { urls: "stun:stun.l.google.com:19302" },
+  { urls: "stun:stun1.l.google.com:19302" },
+];
 type Listener = (data: unknown) => void;
 
-/** The meet's SFU media plane: one peer connection that publishes our tracks
-    and pulls everyone else's, the same shape as the call, keyed by userId. */
+/** The meet's media plane: a full mesh. We hold one peer connection per other
+    participant, keyed by their sessionId. On join we offer to everyone already
+    in the room; a later joiner offers to us and we answer. Matches the backend
+    meet.event.ts (meet:offer / meet:answer / meet:new:join / meet:new:leave). */
 class MeetSignaling {
   private socket: Socket | null = null;
-  private pc: RTCPeerConnection | null = null;
-  private iceServers: RTCIceServer[] = [];
   private meetId = "";
   private conversationId = "";
-  private myId = "";
+  private mySid = "";
+  private peers = new Map<string, RTCPeerConnection>();
   private bound: Array<[string, Listener]> = [];
-  private midToPub = new Map<string, { userId: string; kind: string }>();
-  private pulled = new Set<string>();
-  private pending: SubscribeTarget[] = [];
-  private published = false;
-  private reported = false;
-  private chain: Promise<void> = Promise.resolve();
   private audio = new RemoteAudio();
 
   attach(socket: Socket) {
@@ -37,9 +34,9 @@ class MeetSignaling {
     this.detach();
     this.socket = socket;
     this.on(E.newJoin, (d) => this.onNewJoin(d as NewJoinEvt));
-    this.on(E.newPublish, (d) => this.onNewPublish(d as NewPublishEvt));
-    this.on(E.newClose, (d) => this.onNewClose(d as NewCloseEvt));
-    this.on(E.newRoster, (d) => applyRoster((d as RosterEvt).participants ?? [], this.myId));
+    this.on(E.newOffer, (d) => void this.onOffer(d as SdpEvt));
+    this.on(E.newAnswer, (d) => void this.onAnswer(d as SdpEvt));
+    this.on(E.newIce, (d) => void this.onIce(d as IceEvt));
     this.on(E.newLeave, (d) => this.onNewLeave(d as NewLeaveEvt));
   }
 
@@ -59,140 +56,120 @@ class MeetSignaling {
     return this.socket.timeout(ACK_TIMEOUT).emitWithAck(event, payload) as Promise<T>;
   }
 
-  /** Join the meet, then publish our stream and pull whoever is already here. */
+  /** Join the meet and open a connection to everyone already here. */
   async join(meetId: string, conversationId: string) {
     const local = useMeet.getState().local;
-    if (!local || this.pc) return;
+    if (!local || this.mySid) return;
     this.meetId = meetId;
     this.conversationId = conversationId;
-    this.myId = useSession.getState().user?.id ?? "";
     try {
       const ack = await this.request<JoinAck>(E.join, { meetId, conversationId });
-      if (!ack?.success) return;
-      this.iceServers = ack.iceServers ?? [];
-      useMeet.getState().setOwner(ack.createdBy ?? null);
-      applyRoster(ack.participants ?? [], this.myId);
-      await this.publish(local);
+      if (!ack?.success || !ack.data) return;
+      this.mySid = ack.data.sessionId;
+      applyRoster(ack.data.participants ?? [], this.mySid);
+      for (const p of ack.data.participants ?? []) {
+        if (p.sessionId && p.sessionId !== this.mySid) await this.offerTo(p.sessionId);
+      }
     } catch {
       // A failed join leaves the lobby preview up; the user can retry.
     }
   }
 
-  private async publish(local: MediaStream, retried = false): Promise<void> {
-    const pc = new RTCPeerConnection({ iceServers: this.iceServers });
-    this.pc = pc;
-    this.installHandlers(pc);
-    const txs = local.getTracks().map((t) => pc.addTransceiver(t, { direction: "sendonly" }));
+  private peerFor(sid: string): RTCPeerConnection {
+    let pc = this.peers.get(sid);
+    if (pc) return pc;
+    pc = new RTCPeerConnection({ iceServers: DEFAULT_ICE });
+    const local = useMeet.getState().local;
+    if (local) for (const t of local.getTracks()) pc.addTrack(t, local);
+    pc.ontrack = (e) => this.onTrack(sid, e.track);
+    this.peers.set(sid, pc);
+    return pc;
+  }
+
+  // makeOffer/makeAnswer wait for ICE gathering, so the full SDP carries every
+  // candidate: no separate trickle. We still accept incoming ones (onIce) in
+  // case the backend or a peer sends them.
+  private async offerTo(sid: string) {
+    const pc = this.peerFor(sid);
     const description = await makeOffer(pc);
-    const tracks = txs
-      .filter((t) => t.sender.track && t.mid)
-      .map((t) => ({ mid: t.mid as string, kind: trackKind(t.sender.track as MediaStreamTrack) }));
-    const ack = await this.request<PublishAck>(E.publish, { meetId: this.meetId, description, tracks });
-    if (!ack?.success) {
-      pc.close();
-      this.pc = null;
-      if (ack?.reason === "session_expired" && !retried) return this.publish(local, true);
-      return;
-    }
-    if (ack.description) await pc.setRemoteDescription(ack.description);
-    this.published = true;
-    const first = [...(ack.existing ?? []), ...this.pending];
-    this.pending = [];
-    if (first.length) this.enqueue(() => this.subscribe(first));
+    await this.request(E.offer, { meetId: this.meetId, conversationId: this.conversationId, to: sid, description }).catch(() => {});
   }
 
-  private onNewPublish(d: NewPublishEvt) {
-    if (d.meetId !== this.meetId || d.userId === this.myId) return;
-    const target: SubscribeTarget = { userId: d.userId, kinds: d.tracks.map((t) => t.kind) };
-    if (!this.published) this.pending.push(target);
-    else this.enqueue(() => this.subscribe([target]));
+  private async onOffer(d: SdpEvt) {
+    if (d.meetId !== this.meetId || !useMeet.getState().local) return;
+    const pc = this.peerFor(d.from);
+    await pc.setRemoteDescription(d.description);
+    const description = await makeAnswer(pc);
+    await this.request(E.answer, { meetId: this.meetId, conversationId: this.conversationId, to: d.from, description }).catch(() => {});
   }
 
-  private async subscribe(targets: SubscribeTarget[]) {
-    const pc = this.pc;
-    if (!pc) return;
-    const fresh = targets
-      .map((t) => ({ userId: t.userId, kinds: (t.kinds ?? []).filter((k) => !this.pulled.has(`${t.userId}:${k}`)) }))
-      .filter((t) => t.kinds.length > 0);
-    if (!fresh.length) return;
-    const ack = await this.request<SubscribeAck>(E.subscribe, { meetId: this.meetId, targets: fresh });
-    if (!ack?.success) return;
-    for (const t of ack.subscribed) {
-      this.midToPub.set(t.mid, { userId: t.userId, kind: t.kind });
-      this.pulled.add(`${t.userId}:${t.kind}`);
-    }
-    if (ack.requiresRenegotiation && ack.description) {
-      await pc.setRemoteDescription(ack.description);
-      const answer = await makeAnswer(pc);
-      await this.request(E.renegotiate, { meetId: this.meetId, description: answer });
-    }
+  private async onAnswer(d: SdpEvt) {
+    const pc = this.peers.get(d.from);
+    if (pc && !pc.currentRemoteDescription) await pc.setRemoteDescription(d.description).catch(() => {});
   }
 
-  private installHandlers(pc: RTCPeerConnection) {
-    pc.ontrack = (event) => {
-      const who = this.midToPub.get(event.transceiver.mid ?? "");
-      if (!who) return;
-      const stream = new MediaStream([event.track]);
-      if (event.track.kind === "audio") this.audio.attach(`${who.userId}:${who.kind}`, stream);
-      else putRemote(who.userId, { stream, camOn: true });
-    };
-    pc.onconnectionstatechange = () => {
-      if (pc.connectionState === "connected" && !this.reported) {
-        this.reported = true;
-        this.request(E.connected, { meetId: this.meetId, conversationId: this.conversationId }).catch(() => {});
-      }
-    };
+  private async onIce(d: IceEvt) {
+    await this.peers.get(d.from)?.addIceCandidate(d.candidate).catch(() => {});
   }
 
+  private onTrack(sid: string, track: MediaStreamTrack) {
+    const stream = new MediaStream([track]);
+    if (track.kind === "audio") this.audio.attach(sid, stream);
+    else putRemote(sid, { stream, camOn: true });
+  }
+
+  /** A newcomer arrived: show them now. They will offer to us; we answer. */
   private onNewJoin(d: NewJoinEvt) {
-    if (d.meetId === this.meetId && d.participant) applyRoster([d.participant], this.myId);
-  }
-
-  /** A peer turned a track off: drop it, and a closed camera shows their avatar. */
-  private onNewClose(d: NewCloseEvt) {
-    if (d.meetId !== this.meetId) return;
-    for (const kind of d.kinds) {
-      this.pulled.delete(`${d.userId}:${kind}`);
-      for (const [mid, w] of this.midToPub) if (w.userId === d.userId && w.kind === kind) this.midToPub.delete(mid);
-    }
-    if (d.kinds.includes("cam") || d.kinds.includes("screen")) putRemote(d.userId, { stream: null, camOn: false });
+    if (d.meetId === this.meetId && d.participant) applyRoster([d.participant], this.mySid);
   }
 
   private onNewLeave(d: NewLeaveEvt) {
-    const who = d.userId ?? d.from;
-    if (!who) return;
-    for (const [mid, w] of this.midToPub) if (w.userId === who) this.midToPub.delete(mid);
-    dropRemote(who);
+    const sid = d.from;
+    if (!sid) return;
+    const pc = this.peers.get(sid);
+    if (pc) {
+      pc.ontrack = null;
+      pc.onicecandidate = null;
+      pc.close();
+      this.peers.delete(sid);
+    }
+    this.audio.remove(sid);
+    dropRemote(sid);
   }
-  /** Swap the video sender's track (camera to screen and back), no renegotiate. */
+
+  /** Swap the video sender's track on every peer (camera to screen and back). */
   replaceVideo(track: MediaStreamTrack | null) {
-    void this.pc?.getSenders().find((s) => s.track?.kind === "video")?.replaceTrack(track);
+    for (const pc of this.peers.values()) {
+      void pc.getSenders().find((s) => s.track?.kind === "video")?.replaceTrack(track);
+    }
   }
+
   /** Reactions are local only until the backend's meet:send data channel lands. */
   react(emoji: string) {
     useMeet.getState().react(emoji, "You");
   }
-  /** The owner ends it for everyone; the backend replies with meet:new:ended. */
+
+  /** The backend has no end event yet, so ending just leaves for now. */
   end() {
-    if (this.meetId) this.request(E.end, { meetId: this.meetId, conversationId: this.conversationId }).catch(() => {});
     this.leave();
   }
-  /** Leave the meeting; others stay unless end() ended it. */
+
+  /** Leave the meeting and tear every peer connection down. */
   leave() {
-    if (this.pc) this.request(E.leave, { meetId: this.meetId, conversationId: this.conversationId }).catch(() => {});
-    if (this.pc) { this.pc.ontrack = null; this.pc.onconnectionstatechange = null; this.pc.close(); }
-    this.pc = null;
+    if (this.mySid) {
+      this.request(E.leave, { meetId: this.meetId, conversationId: this.conversationId }).catch(() => {});
+    }
+    for (const pc of this.peers.values()) {
+      pc.ontrack = null;
+      pc.onicecandidate = null;
+      pc.close();
+    }
+    this.peers.clear();
     this.audio.clear();
     clearRoster();
-    this.midToPub.clear();
-    this.pulled.clear();
-    this.pending = [];
-    this.published = this.reported = false;
-    this.chain = Promise.resolve();
-    this.myId = "";
-  }
-  private enqueue(op: () => Promise<void>) {
-    this.chain = this.chain.then(op).catch(() => {});
+    this.mySid = "";
+    this.meetId = "";
+    this.conversationId = "";
   }
 }
 
